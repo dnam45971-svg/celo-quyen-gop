@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quyên góp J97 | Celo DApp</title>
+    <!-- 1. Tải Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 2. Tải React & Babel -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- 3. Tải Ethers.js (v6) - Thư viện tương tác Blockchain -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.11.1/ethers.umd.min.js"></script>
+
+    <style>
+        /* Sử dụng font Inter giống Celo */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+    </style>
+</head>
+<body class="bg-gray-100">
+
+    <!-- Nơi React App sẽ được render -->
+    <div id="root"></div>
+
+    <!-- 4. Viết React App bằng Babel -->
+    <script type="text/babel">
+
+        // ========================================================================
+        // === CẤU HÌNH DAPP (QUAN TRỌNG) ===
+        // ========================================================================
+        
+        // !!! DÁN ĐỊA CHỈ HỢP ĐỒNG BẠN ĐÃ TRIỂN KHAI VÀO ĐÂY
+        const CONTRACT_ADDRESS = "0x4b01d17fd3221e00464dd9dd49d3331df707d0bc";
+
+        // ABI (Application Binary Interface) - Mô tả các hàm của Hợp đồng
+        // ABI này phải khớp với file Donation.sol của bạn.
+        const CONTRACT_ABI = [
+            "constructor(address _beneficiary, uint256 _goal)",
+            "function beneficiary() view returns (address)",
+            "function goal() view returns (uint256)",
+            "function totalDonations() view returns (uint256)",
+            "function donate() public payable",
+            "function withdraw() public",
+            "event DonationReceived(address indexed donor, uint256 amount)",
+            "event Withdrawal(uint256 amount)"
+        ];
+
+        // Thông tin mạng Celo Alfajores (Testnet)
+        const CELO_ALFAJORES_CHAIN_ID = "0xaef3"; // 44787
+        const CELO_ALFAJORES_RPC_URL = "https://alfajores-forno.celo-testnet.org";
+
+        // ========================================================================
+        // === REACT COMPONENT ===
+        // ========================================================================
+
+        const { useState, useEffect, useCallback } = React;
+        const { ethers } = window.ethers; // Lấy ethers từ CDN
+
+        function App() {
+            // State cho thông tin ví
+            const [provider, setProvider] = useState(null);
+            const [signer, setSigner] = useState(null);
+            const [account, setAccount] = useState(null);
+
+            // State cho Hợp đồng
+            const [contract, setContract] = useState(null);
+            const [totalDonations, setTotalDonations] = useState("0");
+            const [goal, setGoal] = useState("0");
+            const [isBeneficiary, setIsBeneficiary] = useState(false);
+
+            // State cho UI
+            const [donationAmount, setDonationAmount] = useState("");
+            const [status, setStatus] = useState("Đang chờ kết nối...");
+            const [error, setError] = useState(null);
+
+            // Hàm 1: Kết nối Ví
+            const connectWallet = async () => {
+                setError(null);
+                if (typeof window.ethereum === 'undefined') {
+                    setError("Vui lòng cài đặt ví (như Metamask) để tiếp tục.");
+                    return;
+                }
+
+                try {
+                    // 1. Yêu cầu chuyển sang mạng Celo Alfajores
+                    await window.ethereum.request({
+                        method: 'wallet_addEthereumChain',
+                        params: [{
+                            chainId: CELO_ALFAJORES_CHAIN_ID,
+                            chainName: 'Celo (Alfajores Testnet)',
+                            nativeCurrency: { name: 'CELO', symbol: 'CELO', decimals: 18 },
+                            rpcUrls: [CELO_ALFAJORES_RPC_URL],
+                            blockExplorerUrls: ['https://alfajores.celoscan.io/'],
+                        }],
+                    });
+
+                    // 2. Kết nối
+                    const newProvider = new ethers.BrowserProvider(window.ethereum);
+                    const newSigner = await newProvider.getSigner();
+                    const newAccount = await newSigner.getAddress();
+                    
+                    setProvider(newProvider);
+                    setSigner(newSigner);
+                    setAccount(newAccount);
+                    setStatus("Ví đã kết nối.");
+                } catch (err) {
+                    console.error(err);
+                    setError("Kết nối ví thất bại. Vui lòng thử lại.");
+                }
+            };
+
+            // Hàm 2: Tải dữ liệu từ Hợp đồng
+            const fetchContractData = useCallback(async (currentContract) => {
+                if (!currentContract) return;
+                
+                try {
+                    setStatus("Đang tải dữ liệu từ Hợp đồng...");
+                    const total = await currentContract.totalDonations();
+                    const goal = await currentContract.goal();
+                    const beneficiary = await currentContract.beneficiary();
+                    
+                    setTotalDonations(ethers.formatEther(total));
+                    setGoal(ethers.formatEther(goal));
+
+                    // Kiểm tra xem người dùng có phải là người thụ hưởng không
+                    if (account && beneficiary.toLowerCase() === account.toLowerCase()) {
+                        setIsBeneficiary(true);
+                    } else {
+                        setIsBeneficiary(false);
+                    }
+                    
+                    setStatus("Sẵn sàng quyên góp.");
+                } catch (err) {
+                    console.error(err);
+                    setError("Không thể tải dữ liệu hợp đồng. Đảm bảo bạn đang ở đúng mạng (Celo Alfajores) và địa chỉ hợp đồng là chính xác.");
+                }
+            }, [account]); // Phụ thuộc vào 'account' để kiểm tra isBeneficiary
+
+            // Hàm 3: Xử lý quyên góp
+            const handleDonate = async () => {
+                if (!contract || !signer) {
+                    setError("Vui lòng kết nối ví trước khi quyên góp.");
+                    return;
+                }
+                if (parseFloat(donationAmount) <= 0) {
+                    setError("Số tiền quyên góp phải lớn hơn 0.");
+                    return;
+                }
+
+                setError(null);
+                setStatus("Đang gửi giao dịch quyên góp...");
+
+                try {
+                    const amountInWei = ethers.parseEther(donationAmount);
+                    const tx = await contract.connect(signer).donate({ value: amountInWei });
+                    
+                    setStatus("Đang chờ xác nhận giao dịch...");
+                    await tx.wait(); // Chờ giao dịch được đào
+
+                    setStatus("Quyên góp thành công! Cảm ơn bạn.");
+                    setDonationAmount("");
+                    fetchContractData(contract); // Tải lại dữ liệu
+                } catch (err) {
+                    console.error(err);
+                    setError(err.reason || "Giao dịch thất bại.");
+                    setStatus("Sẵn sàng quyên góp.");
+                }
+            };
+            
+            // Hàm 4: Rút tiền (Chỉ cho người thụ hưởng)
+            const handleWithdraw = async () => {
+                if (!contract || !signer || !isBeneficiary) {
+                    setError("Chỉ người thụ hưởng mới có thể rút tiền.");
+                    return;
+                }
+                
+                setError(null);
+                setStatus("Đang gửi giao dịch rút tiền...");
+                
+                try {
+                    const tx = await contract.connect(signer).withdraw();
+                    setStatus("Đang chờ xác nhận giao dịch...");
+                    await tx.wait();
+                    
+                    setStatus("Rút tiền thành công!");
+                    fetchContractData(contract); // Tải lại dữ liệu
+                } catch (err) {
+                    console.error(err);
+                    setError(err.reason || "Giao dịch thất bại.");
+                    setStatus("Sẵn sàng.");
+                }
+            };
+
+
+            // useEffect 1: Khởi tạo hợp đồng (chế độ chỉ đọc) khi tải trang
+            useEffect(() => {
+                if (CONTRACT_ADDRESS === "0x...Địa_chỉ_Hợp_đồng_của_bạn") {
+                    setError("LỖI: Vui lòng cập nhật CONTRACT_ADDRESS trong code HTML.");
+                    return;
+                }
+                
+                // Tạo provider chỉ đọc để lấy dữ liệu mà không cần kết nối ví
+                const readOnlyProvider = new ethers.JsonRpcProvider(CELO_ALFAJORES_RPC_URL);
+                const readOnlyContract = new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, readOnlyProvider);
+                
+                setContract(readOnlyContract);
+                fetchContractData(readOnlyContract);
+            }, [fetchContractData]);
+
+            // useEffect 2: Cập nhật hợp đồng khi người dùng kết nối ví (để có signer)
+            useEffect(() => {
+                if (provider && signer) {
+                    const writableContract = new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, signer);
+                    setContract(writableContract);
+                    // Tải lại dữ liệu để kiểm tra isBeneficiary
+                    fetchContractData(writableContract);
+                }
+            }, [provider, signer, fetchContractData]);
+            
+            // Tính toán % tiến độ
+            const progressPercent = (parseFloat(totalDonations) / parseFloat(goal)) * 100;
+
+            return (
+                <div className="min-h-screen bg-gray-100 flex items-center justify-center p-4">
+                    <div className="bg-white w-full max-w-md p-6 md:p-8 rounded-2xl shadow-xl space-y-6">
+                        
+                        {/* --- Header & Nút Kết Nối --- */}
+                        <div className="flex justify-between items-center">
+                            <h1 className="text-2xl font-bold text-gray-800">Quyên góp cho J97</h1>
+                            {account ? (
+                                <span className="text-xs font-medium bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full">
+                                    {account.substring(0, 6)}...{account.substring(account.length - 4)}
+                                </span>
+                            ) : (
+                                <button
+                                    onClick={connectWallet}
+                                    className="bg-emerald-500 text-white px-4 py-2 rounded-lg font-semibold shadow-md hover:bg-emerald-600 transition duration-300"
+                                >
+                                    Kết nối Ví
+                                </button>
+                            )}
+                        </div>
+
+                        {/* --- Hiển thị Lỗi/Trạng thái --- */}
+                        {error && (
+                            <div className="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 rounded-md">
+                                <p className="font-bold">Lỗi</p>
+                                <p className="text-sm">{error}</p>
+                            </div>
+                        )}
+                        {!error && status && (
+                            <div className="bg-blue-100 text-blue-800 p-3 rounded-md text-sm font-medium text-center">
+                                {status}
+                            </div>
+                        )}
+
+                        {/* --- Tiến độ Quyên góp --- */}
+                        <div className="space-y-3">
+                            <div className="flex justify-between items-baseline">
+                                <span className="text-gray-600 font-medium">Đã quyên góp</span>
+                                <span className="text-2xl font-bold text-emerald-600">{parseFloat(totalDonations).toFixed(2)} CELO</span>
+                            </div>
+                            <div className="flex justify-between items-baseline">
+                                <span className="text-gray-600 font-medium">Mục tiêu</span>
+                                <span className="text-lg font-semibold text-gray-800">{parseFloat(goal).toFixed(0)} CELO</span>
+                            </div>
+                            
+                            {/* Progress Bar */}
+                            <div className="w-full bg-gray-200 rounded-full h-4">
+                                <div
+                                    className="bg-emerald-500 h-4 rounded-full transition-all duration-500"
+                                    style={{ width: `${Math.min(progressPercent, 100)}%` }}
+                                ></div>
+                            </div>
+                            <p className="text-right text-sm font-medium text-gray-700">{progressPercent.toFixed(1)}% Hoàn thành</p>
+                        </div>
+                        
+                        {/* --- Khu vực Quyên góp --- */}
+                        <div className="space-y-4">
+                            <div className="relative">
+                                <input
+                                    type="number"
+                                    value={donationAmount}
+                                    onChange={(e) => setDonationAmount(e.target.value)}
+                                    placeholder="0.0"
+                                    className="w-full p-4 pr-16 text-lg border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                    disabled={!account}
+                                />
+                                <span className="absolute right-4 top-1/2 -translate-y-1/2 text-lg font-semibold text-gray-500">CELO</span>
+                            </div>
+                            
+                            <button
+                                onClick={handleDonate}
+                                disabled={!account || status.includes("Đang gửi")}
+                                className="w-full bg-amber-400 text-gray-900 p-4 rounded-lg text-lg font-bold shadow-md hover:bg-amber-500 transition duration-300 disabled:bg-gray-300 disabled:cursor-not-allowed"
+                            >
+                                {status.includes("Đang gửi") ? "Đang xử lý..." : "Quyên góp Ngay"}
+                            </button>
+                        </div>
+
+                        {/* --- Khu vực Admin (Chỉ người thụ hưởng) --- */}
+                        {isBeneficiary && (
+                            <div className="border-t pt-4 space-y-3">
+                                <h3 className="text-lg font-semibold text-gray-800">Khu vực Quản trị</h3>
+                                <button
+                                    onClick={handleWithdraw}
+                                    disabled={status.includes("Đang gửi")}
+                                    className="w-full bg-red-500 text-white p-3 rounded-lg font-semibold shadow-md hover:bg-red-600 transition duration-300 disabled:bg-gray-300"
+                                >
+                                    Rút Toàn Bộ Tiền
+                                </button>
+                            </div>
+                        )}
+
+                    </div>
+                </div>
+            );
+        }
+
+        // Render App
+        const domNode = document.getElementById('root');
+        const root = ReactDOM.createRoot(domNode);
+        root.render(<App />);
+
+    </script>
+
+</body>
+</html>
